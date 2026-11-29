@@ -50,70 +50,57 @@ class PufferStateCard extends HTMLElement {
 
   _render() {
     const { sensors } = this._config;
-    // Rows are rendered top-to-bottom = sensor N (hottest) down to sensor 1 (coldest)
-    const rows = [...sensors].reverse().map((entityId, i) => {
-      const idx = sensors.length - 1 - i;
-      return `
-        <div class="row" id="row-${idx}">
-          <div class="color-bar" id="bar-${idx}"></div>
-          <div class="temp" id="temp-${idx}">–</div>
-        </div>`
-    }).join('');
+    // One label element per sensor, positioned absolutely inside the tank
+    const labels = sensors.map((_, i) => `<div class="temp-label" id="label-${i}">–</div>`).join('');
 
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; }
-        .tank-wrapper {
-          display: flex;
-          align-items: stretch;
+        .card-inner {
           padding: 12px 16px;
-          gap: 10px;
+          display: flex;
+          justify-content: center;
         }
-        .tank-visual {
-          flex: 0 0 20px;
-          border-radius: 4px;
-          border: 1.5px solid rgba(0,0,0,0.18);
-          overflow: hidden;
+        .tank {
           position: relative;
+          width: 80px;
+          height: 260px;
+          border-radius: 40px / 40px;
+          border: 2.5px solid rgba(0,0,0,0.30);
+          overflow: hidden;
+          box-shadow: inset 0 2px 8px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.12);
         }
         .tank-gradient {
           position: absolute;
           inset: 0;
           transition: background 0.6s;
         }
-        .rows {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          gap: 2px;
-        }
-        .row {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          flex: 1;
-          min-height: 36px;
-        }
-        .color-bar {
-          width: 8px;
-          flex-shrink: 0;
-          border-radius: 3px;
-          align-self: stretch;
-          transition: background-color 0.6s;
-        }
-        .temp {
-          font-size: 15px;
-          font-weight: 600;
+        .temp-label {
+          position: absolute;
+          left: 0;
+          right: 0;
+          transform: translateY(-50%);
+          text-align: center;
+          font-size: 13px;
+          font-weight: 700;
           font-variant-numeric: tabular-nums;
-          min-width: 65px;
+          color: #fff;
+          text-shadow:
+            0 0 3px #000,
+            -1px -1px 0 #000,
+             1px -1px 0 #000,
+            -1px  1px 0 #000,
+             1px  1px 0 #000;
+          pointer-events: none;
+          transition: top 0.4s;
         }
       </style>
       <ha-card>
-        <div class="tank-wrapper">
-          <div class="tank-visual">
+        <div class="card-inner">
+          <div class="tank" id="tank">
             <div class="tank-gradient" id="gradient"></div>
+            ${labels}
           </div>
-          <div class="rows">${rows}</div>
         </div>
       </ha-card>`;
   }
@@ -129,29 +116,38 @@ class PufferStateCard extends HTMLElement {
       return isNaN(v) ? null : v
     });
 
-    temps.forEach((t, i) => {
-      const bar  = this.shadowRoot.getElementById(`bar-${i}`);
-      const tempEl = this.shadowRoot.getElementById(`temp-${i}`);
-      if (bar) bar.style.backgroundColor = t !== null ? tempToColor(t, min_temp, max_temp) : '#bbb';
-      if (tempEl) tempEl.textContent = t !== null ? `${t.toFixed(1)} °C` : '–';
-    });
-
-    // Smooth CSS gradient on the tank visual (sensor 0 = bottom, N-1 = top)
+    // Update gradient (sensor 0 = bottom, N-1 = top)
     const gradEl = this.shadowRoot.getElementById('gradient');
     if (gradEl && temps.length > 0) {
       const stops = temps.map((t, i) => {
-        const pct = (i / (temps.length - 1)) * 100;
-        return `${t !== null ? tempToColor(t, min_temp, max_temp) : '#bbb'} ${pct.toFixed(0)}%`
+        const pct = (i / Math.max(temps.length - 1, 1)) * 100;
+        return `${t !== null ? tempToColor(t, min_temp, max_temp) : '#bbb'} ${pct.toFixed(1)}%`
       }).join(', ');
       gradEl.style.background = `linear-gradient(to top, ${stops})`;
     }
+
+    // Position each label within the straight-walled section of the tank,
+    // keeping them clear of the rounded caps (border-radius = 40px, height = 260px).
+    const TANK_HEIGHT = 260;
+    const TANK_RADIUS = 40;
+    const usable = TANK_HEIGHT - 2 * TANK_RADIUS;
+
+    temps.forEach((t, i) => {
+      const label = this.shadowRoot.getElementById(`label-${i}`);
+      if (!label) return
+      const frac = i / Math.max(temps.length - 1, 1); // 0 = bottom, 1 = top
+      // topPx: TANK_RADIUS at the top sensor, TANK_RADIUS+usable at the bottom sensor
+      const topPx = TANK_RADIUS + (1 - frac) * usable;
+      label.style.top = `${topPx.toFixed(1)}px`;
+      label.textContent = t !== null ? `${t.toFixed(1)} °C` : '–';
+    });
   }
 }
 
 customElements.define('puffer-state-card', PufferStateCard);
 
-const HOURS_OPTIONS$1 = [24, 48, 168];
-const REFRESH_INTERVAL_MS$1 = 15 * 60 * 1000;
+const HOURS_OPTIONS = [24, 48, 168];
+const REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 
 class PufferHistoryCard extends HTMLElement {
   constructor() {
@@ -167,35 +163,20 @@ class PufferHistoryCard extends HTMLElement {
       throw new Error('puffer-history-card: sensors array required')
     }
     this._config = { min_temp: 20, max_temp: 95, view: 'ribbons', ...config };
-    if (this._config.view === 'heatmap') {
-      this.shadowRoot.innerHTML = '<puffer-history-surface id="surface"></puffer-history-surface>';
-      this._surfaceCard = this.shadowRoot.getElementById('surface');
-      this._surfaceCard.setConfig(this._config);
-      if (this._hass) this._surfaceCard.hass = this._hass;
-      return
-    }
-    this._surfaceCard = null;
     this._render();
     if (this._hass) this._loadHistory();
   }
 
   set hass(hass) {
-    if (this._config?.view === 'heatmap') {
-      this._hass = hass;
-      if (this._surfaceCard) this._surfaceCard.hass = hass;
-      return
-    }
     const first = !this._hass;
     this._hass = hass;
     if (first) this._loadHistory();
   }
 
   connectedCallback() {
-    this._ro = new ResizeObserver(() => this._drawChart());
+    this._ro = new ResizeObserver(() => this._redraw());
     this._ro.observe(this);
-    this._refreshTimer = setInterval(() => {
-      if (this._config?.view !== 'heatmap') this._loadHistory();
-    }, REFRESH_INTERVAL_MS$1);
+    this._refreshTimer = setInterval(() => this._loadHistory(), REFRESH_INTERVAL_MS);
   }
 
   disconnectedCallback() {
@@ -204,9 +185,14 @@ class PufferHistoryCard extends HTMLElement {
   }
 
   _render() {
-    const buttons = HOURS_OPTIONS$1.map(h =>
+    const { view } = this._config;
+    const buttons = HOURS_OPTIONS.map(h =>
       `<button class="btn${this._hours === h ? ' active' : ''}" data-hours="${h}">${h < 48 ? h + 'h' : h / 24 + 'd'}</button>`
     ).join('');
+
+    const chartEl = view === 'heatmap'
+      ? `<puffer-history-surface id="surface"></puffer-history-surface>`
+      : `<canvas id="chart" height="300"></canvas>`;
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -236,19 +222,26 @@ class PufferHistoryCard extends HTMLElement {
           border-color: var(--primary-color, #03a9f4);
           color: #fff;
         }
-        canvas { display: block; width: 100%; }
-        .msg {
-          padding: 40px;
-          text-align: center;
-          font-size: 13px;
+        .expand-btn {
+          margin-left: auto;
+          padding: 2px 6px;
+          border: 1px solid var(--divider-color, #ccc);
+          border-radius: 12px;
+          background: transparent;
           color: var(--secondary-text-color, #888);
+          cursor: pointer;
+          display: flex;
+          align-items: center;
         }
+        .expand-btn:hover { color: var(--primary-text-color, #333); }
+        canvas { display: block; width: 100%; }
       </style>
       <ha-card>
         <div class="controls">
           <span class="label">History:</span>${buttons}
+          <button class="expand-btn" id="expand-btn" title="Detailed view"><ha-icon icon="mdi:arrow-expand"></ha-icon></button>
         </div>
-        <canvas id="chart" height="300"></canvas>
+        ${chartEl}
       </ha-card>`;
 
     this.shadowRoot.querySelectorAll('.btn').forEach(btn => {
@@ -258,6 +251,23 @@ class PufferHistoryCard extends HTMLElement {
         if (this._hass) this._loadHistory();
       });
     });
+    this.shadowRoot.getElementById('expand-btn').addEventListener('click', () => this._openDialog());
+
+    if (view === 'heatmap') {
+      const surface = this.shadowRoot.getElementById('surface');
+      surface.setConfig(this._config);
+      if (this._data) surface.setData(this._data, this._startTime, this._endTime, this._hours);
+    }
+  }
+
+  _redraw() {
+    if (!this._data) return
+    if (this._config?.view === 'heatmap') {
+      const surface = this.shadowRoot.getElementById('surface');
+      if (surface) surface.setData(this._data, this._startTime, this._endTime, this._hours);
+    } else {
+      this._drawChart();
+    }
   }
 
   async _loadHistory() {
@@ -287,7 +297,7 @@ class PufferHistoryCard extends HTMLElement {
           .filter(p => !isNaN(p.v));
       });
 
-      this._drawChart();
+      this._redraw();
     } catch (e) {
       console.error('[puffer-history-card]', e);
     } finally {
@@ -313,19 +323,15 @@ class PufferHistoryCard extends HTMLElement {
     const scaleTextColor = theme.getPropertyValue('--secondary-text-color').trim() || '#888';
     const scaleLineColor = theme.getPropertyValue('--divider-color').trim() || '#ccc';
 
-    // Padding (room for axes and depth layers above/right)
     const PAD_L = 42;
     const PAD_R = 18;
     const PAD_T = 12;
     const PAD_B = 36;
-
-    // Isometric depth: each layer back shifts right and up
-    const DEPTH_X = 22;  // px per layer (right)
-    const DEPTH_Y = 11;  // px per layer (up = negative screen y)
+    const DEPTH_X = 22;
+    const DEPTH_Y = 11;
     const totalDX = (N - 1) * DEPTH_X;
     const totalDY = (N - 1) * DEPTH_Y;
 
-    // Chart area for the front layer (sensor 1)
     const chartW = W - PAD_L - PAD_R - totalDX;
     const chartH = H - PAD_T - PAD_B - totalDY;
     if (chartW < 20 || chartH < 20) return
@@ -333,12 +339,10 @@ class PufferHistoryCard extends HTMLElement {
     const tStart = this._startTime;
     const tEnd   = this._endTime;
 
-    // Map helpers — z=0 is front (sensor 1), z=N-1 is back (sensor N)
     const toX = (t, z) => PAD_L + ((t - tStart) / (tEnd - tStart)) * chartW + z * DEPTH_X;
     const toY = (v, z) => PAD_T + totalDY + chartH - ((v - min_temp) / (max_temp - min_temp)) * chartH - z * DEPTH_Y;
     const floorY = z => PAD_T + totalDY + chartH - z * DEPTH_Y;
 
-    // --- Temperature axis (left, front layer) ---
     const tempStep = chartH > 160 ? 10 : 20;
     ctx.strokeStyle = scaleLineColor;
     ctx.lineWidth = 1;
@@ -358,7 +362,6 @@ class PufferHistoryCard extends HTMLElement {
       ctx.moveTo(toX(tStart, N - 1), rearY);
       ctx.lineTo(toX(tEnd, N - 1), rearY);
       ctx.stroke();
-      ctx.strokeStyle = scaleLineColor;
       ctx.beginPath();
       ctx.moveTo(PAD_L - 3, frontY);
       ctx.lineTo(PAD_L, frontY);
@@ -366,7 +369,6 @@ class PufferHistoryCard extends HTMLElement {
       ctx.fillText(`${t}°`, PAD_L - 5, frontY + 3);
     }
 
-    // --- Time axis (bottom, front layer) ---
     const timeAxisY = floorY(0);
     ctx.strokeStyle = scaleLineColor;
     ctx.beginPath();
@@ -416,14 +418,11 @@ class PufferHistoryCard extends HTMLElement {
       ctx.fillText(lbl, rearX, rearTimeAxisY - 4);
     }
 
-    // --- Sensor ribbons: draw back to front ---
     for (let z = N - 1; z >= 0; z--) {
-      const entityId = sensors[z];   // z=0 → sensors[0] = sensor1 (front)
+      const entityId = sensors[z];
       const samples = (this._data[entityId] || []).filter(p => p.t >= tStart && p.t <= tEnd);
       if (samples.length === 0) continue
 
-      // Home Assistant only records changes. Hold the last value through the
-      // chart end so every ribbon shares the same right edge.
       const lastSample = samples[samples.length - 1];
       const series = lastSample.t < tEnd
         ? [...samples, { t: tEnd, v: lastSample.v }]
@@ -437,7 +436,6 @@ class PufferHistoryCard extends HTMLElement {
       const ys = series.map(p => toY(p.v, z));
       const fy = floorY(z);
 
-      // Filled ribbon area
       ctx.beginPath();
       ctx.moveTo(xs[0], fy);
       ctx.lineTo(xs[0], ys[0]);
@@ -447,7 +445,6 @@ class PufferHistoryCard extends HTMLElement {
       ctx.fillStyle = `rgb(${r},${g},${b})`;
       ctx.fill();
 
-      // Baseline
       ctx.beginPath();
       ctx.moveTo(xs[0], fy);
       ctx.lineTo(xs[xs.length - 1], fy);
@@ -455,7 +452,6 @@ class PufferHistoryCard extends HTMLElement {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Vertical borders at the history range boundaries
       ctx.beginPath();
       ctx.moveTo(xs[0], fy);
       ctx.lineTo(xs[0], ys[0]);
@@ -463,7 +459,6 @@ class PufferHistoryCard extends HTMLElement {
       ctx.lineTo(xs[xs.length - 1], fy);
       ctx.stroke();
 
-      // Top edge — one gradient stroke per ribbon
       const grad = ctx.createLinearGradient(xs[0], 0, xs[xs.length - 1], 0);
       series.forEach((p, i) => {
         const edge = tempToRGB(p.v, min_temp, max_temp);
@@ -480,105 +475,247 @@ class PufferHistoryCard extends HTMLElement {
       ctx.stroke();
     }
   }
+
+  _openDialog() {
+    if (!this._hass || !this._config) return
+
+    const overlay = document.createElement('div');
+    Object.assign(overlay.style, {
+      position: 'fixed', inset: '0',
+      background: 'rgba(0,0,0,0.5)',
+      zIndex: '9999',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    });
+
+    const panel = document.createElement('div');
+    Object.assign(panel.style, {
+      background: 'var(--card-background-color, #1c1c1c)',
+      color: 'var(--primary-text-color, #e0e0e0)',
+      borderRadius: '12px',
+      padding: '16px',
+      width: 'min(960px, 95vw)',
+      maxHeight: '85vh',
+      overflow: 'auto',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '10px',
+    });
+
+    // Header
+    const header = document.createElement('div');
+    Object.assign(header.style, { display: 'flex', justifyContent: 'space-between', alignItems: 'center' });
+    const title = document.createElement('span');
+    Object.assign(title.style, { fontSize: '1.1em', fontWeight: '600' });
+    title.textContent = this._config.title || 'Puffer – Temperaturverlauf';
+    const closeBtn = document.createElement('button');
+    Object.assign(closeBtn.style, {
+      background: 'none', border: 'none', cursor: 'pointer',
+      color: 'var(--primary-text-color, #e0e0e0)', fontSize: '1.4em', lineHeight: '1',
+    });
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => overlay.remove());
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+
+    // Date range controls
+    const fmt = d => d.toISOString().slice(0, 10);
+    const now = new Date();
+    const defaultFrom = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+
+    const controls = document.createElement('div');
+    Object.assign(controls.style, { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' });
+    const inputStyle = [
+      'background:var(--card-background-color,#1c1c1c)',
+      'color:var(--primary-text-color,#e0e0e0)',
+      'border:1px solid var(--divider-color,#555)',
+      'border-radius:6px', 'padding:3px 8px', 'font-size:13px',
+    ].join(';');
+    const btnStyle = [
+      'padding:3px 11px',
+      'border:1px solid var(--divider-color,#555)',
+      'border-radius:12px', 'background:transparent',
+      'color:var(--primary-text-color,#e0e0e0)',
+      'font-size:12px', 'cursor:pointer',
+    ].join(';');
+    controls.innerHTML = `
+      <input type="date" id="dlg-from" value="${fmt(defaultFrom)}" style="${inputStyle}">
+      <span>–</span>
+      <input type="date" id="dlg-to"   value="${fmt(now)}"         style="${inputStyle}">
+      <button id="dlg-load" style="${btnStyle}">Load</button>
+      <button class="dlg-preset" data-days="7"   style="${btnStyle}">7d</button>
+      <button class="dlg-preset" data-days="30"  style="${btnStyle}">30d</button>
+      <button class="dlg-preset" data-days="90"  style="${btnStyle}">90d</button>
+      <button class="dlg-preset" data-days="180" style="${btnStyle}">180d</button>`;
+
+    // Surface renderer
+    const surface = document.createElement('puffer-history-surface');
+    surface.style.display = 'block';
+
+    panel.appendChild(header);
+    panel.appendChild(controls);
+    panel.appendChild(surface);
+    overlay.appendChild(panel);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    document.body.appendChild(overlay);
+
+    surface.setConfig(this._config);
+
+    const load = async (from, to) => {
+      const { sensors } = this._config;
+      try {
+        const result = await this._hass.callWS({
+          type: 'recorder/statistics_during_period',
+          start_time: from.toISOString(),
+          end_time:   to.toISOString(),
+          period: 'hour',
+          statistic_ids: sensors,
+          types: ['mean'],
+        });
+        const data = {};
+        sensors.forEach(id => {
+          data[id] = (result[id] || [])
+            .map(s => ({ t: new Date(s.start).getTime(), v: s.mean }))
+            .filter(p => p.v !== null && !isNaN(p.v));
+        });
+        surface.setData(data, from.getTime(), to.getTime(), (to - from) / 3600000);
+      } catch (e) {
+        console.error('[puffer-history-card dialog]', e);
+      }
+    };
+
+    controls.querySelector('#dlg-load').addEventListener('click', () => {
+      const from = new Date(controls.querySelector('#dlg-from').value);
+      const to   = new Date(controls.querySelector('#dlg-to').value);
+      to.setHours(23, 59, 59, 999);
+      load(from, to);
+    });
+
+    controls.querySelectorAll('.dlg-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const days = parseInt(btn.dataset.days);
+        const to   = new Date();
+        const from = new Date(to.getTime() - days * 24 * 3600 * 1000);
+        controls.querySelector('#dlg-from').value = fmt(from);
+        controls.querySelector('#dlg-to').value   = fmt(to);
+        load(from, to);
+      });
+    });
+
+    load(defaultFrom, now);
+  }
 }
 
 customElements.define('puffer-history-card', PufferHistoryCard);
 
-const HOURS_OPTIONS = [24, 48, 168];
+/**
+ * Fill a convex quadrilateral with per-corner colors using bilinear interpolation.
+ *
+ * Corners must be provided in this order:
+ *   tl (top-left), tr (top-right), br (bottom-right), bl (bottom-left)
+ * Each corner: { x, y, r, g, b }  — rgb values in range 0–255.
+ *
+ * opts.highlightEdges  string[] — which edges to stroke: 'top'|'right'|'bottom'|'left'
+ * opts.edgeWidth       number   — stroke width for highlighted edges (default 1.5)
+ * opts.edgeDarken      number   — opacity of black overlay on edges, 0–1 (default 0.5)
+ * opts.strips          number   — horizontal strips for interpolation (default 32)
+ */
+function fillQuad(ctx, tl, tr, br, bl, opts = {}) {
+  const { highlightEdges = [], edgeWidth = 1.5, edgeDarken = 0.2, strips = 32 } = opts;
+
+  for (let i = 0; i < strips; i++) {
+    const t0 = i / strips;
+    const t1 = (i + 1) / strips;
+
+    // Interpolate along left edge (tl → bl)
+    const lx0 = tl.x + (bl.x - tl.x) * t0, ly0 = tl.y + (bl.y - tl.y) * t0;
+    const lr0 = tl.r + (bl.r - tl.r) * t0, lg0 = tl.g + (bl.g - tl.g) * t0, lb0 = tl.b + (bl.b - tl.b) * t0;
+
+    const lx1 = tl.x + (bl.x - tl.x) * t1, ly1 = tl.y + (bl.y - tl.y) * t1;
+    const lr1 = tl.r + (bl.r - tl.r) * t1, lg1 = tl.g + (bl.g - tl.g) * t1, lb1 = tl.b + (bl.b - tl.b) * t1;
+
+    // Interpolate along right edge (tr → br)
+    const rx0 = tr.x + (br.x - tr.x) * t0, ry0 = tr.y + (br.y - tr.y) * t0;
+    const rr0 = tr.r + (br.r - tr.r) * t0, rg0 = tr.g + (br.g - tr.g) * t0, rb0 = tr.b + (br.b - tr.b) * t0;
+
+    const rx1 = tr.x + (br.x - tr.x) * t1, ry1 = tr.y + (br.y - tr.y) * t1;
+    const rr1 = tr.r + (br.r - tr.r) * t1, rg1 = tr.g + (br.g - tr.g) * t1, rb1 = tr.b + (br.b - tr.b) * t1;
+
+    // Mid-strip colours for the gradient direction vector
+    const lrm = (lr0 + lr1) / 2, lgm = (lg0 + lg1) / 2, lbm = (lb0 + lb1) / 2;
+    const rrm = (rr0 + rr1) / 2, rgm = (rg0 + rg1) / 2, rbm = (rb0 + rb1) / 2;
+    const lxm = (lx0 + lx1) / 2, lym = (ly0 + ly1) / 2;
+    const rxm = (rx0 + rx1) / 2, rym = (ry0 + ry1) / 2;
+
+    const gradient = ctx.createLinearGradient(lxm, lym, rxm, rym);
+    gradient.addColorStop(0, `rgb(${Math.round(lrm)},${Math.round(lgm)},${Math.round(lbm)})`);
+    gradient.addColorStop(1, `rgb(${Math.round(rrm)},${Math.round(rgm)},${Math.round(rbm)})`);
+
+    ctx.beginPath();
+    ctx.moveTo(lx0, ly0);
+    ctx.lineTo(rx0, ry0);
+    ctx.lineTo(rx1, ry1);
+    ctx.lineTo(lx1, ly1);
+    ctx.closePath();
+    ctx.fillStyle = gradient;
+    ctx.fill();
+  }
+
+  if (highlightEdges.length === 0) return
+
+  const strokeEdge = (p1, p2) => {
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.strokeStyle = `rgba(0,0,0,${edgeDarken})`;
+    ctx.lineWidth = edgeWidth;
+    ctx.stroke();
+  };
+
+  for (const edge of highlightEdges) {
+    if (edge === 'top')    strokeEdge(tl, tr);
+    if (edge === 'right')  strokeEdge(tr, br);
+    if (edge === 'bottom') strokeEdge(bl, br);
+    if (edge === 'left')   strokeEdge(tl, bl);
+  }
+}
+
 const HOUR_MS = 60 * 60 * 1000;
-const REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 
 class PufferHistorySurface extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this._hours = 24;
     this._data = null;
-    this._loading = false;
+    this._startTime = 0;
+    this._endTime = 0;
+    this._hours = 24;
   }
 
   setConfig(config) {
-    if (!config.sensors || config.sensors.length < 1) {
-      throw new Error('puffer-history-card: sensors array required')
-    }
     this._config = { min_temp: 20, max_temp: 95, ...config };
-    this._render();
-    if (this._hass) this._loadHistory();
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; }
+        canvas { display: block; width: 100%; }
+      </style>
+      <canvas id="chart" height="300"></canvas>`;
   }
 
-  set hass(hass) {
-    const first = !this._hass;
-    this._hass = hass;
-    if (first) this._loadHistory();
+  setData(data, startTime, endTime, hours) {
+    this._data = data;
+    this._startTime = startTime;
+    this._endTime = endTime;
+    this._hours = hours;
+    this._drawChart();
   }
 
   connectedCallback() {
     this._ro = new ResizeObserver(() => this._drawChart());
     this._ro.observe(this);
-    this._refreshTimer = setInterval(() => this._loadHistory(), REFRESH_INTERVAL_MS);
   }
 
   disconnectedCallback() {
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
-    if (this._refreshTimer) { clearInterval(this._refreshTimer); this._refreshTimer = null; }
-  }
-
-  _render() {
-    const buttons = HOURS_OPTIONS.map(hours =>
-      `<button class="btn${this._hours === hours ? ' active' : ''}" data-hours="${hours}">${hours < 48 ? hours + 'h' : hours / 24 + 'd'}</button>`
-    ).join('');
-
-    this.shadowRoot.innerHTML = `
-      <style>
-        :host { display: block; }
-        .controls { display: flex; align-items: center; gap: 6px; padding: 10px 16px 4px; }
-        .label { font-size: 12px; color: var(--secondary-text-color, #888); margin-right: 2px; }
-        .btn { padding: 3px 11px; border: 1px solid var(--divider-color, #ccc); border-radius: 12px; background: transparent; font-size: 12px; color: var(--primary-text-color, #333); cursor: pointer; }
-        .btn.active { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: #fff; }
-        canvas { display: block; width: 100%; height: 300px; }
-      </style>
-      <ha-card>
-        <div class="controls"><span class="label">History:</span>${buttons}</div>
-        <canvas id="chart"></canvas>
-      </ha-card>`;
-
-    this.shadowRoot.querySelectorAll('.btn').forEach(button => {
-      button.addEventListener('click', () => {
-        this._hours = parseInt(button.dataset.hours);
-        this._render();
-        if (this._hass) this._loadHistory();
-      });
-    });
-  }
-
-  async _loadHistory() {
-    if (this._loading || !this._hass || !this._config) return
-    this._loading = true;
-
-    const { sensors } = this._config;
-    const end = new Date();
-    const start = new Date(end.getTime() - this._hours * HOUR_MS);
-
-    try {
-      const result = await this._hass.callApi(
-        'GET',
-        `history/period/${start.toISOString()}?filter_entity_id=${sensors.join(',')}&end_time=${end.toISOString()}&minimal_response=true&no_attributes=true`
-      );
-      this._startTime = start.getTime();
-      this._endTime = end.getTime();
-      this._data = {};
-      sensors.forEach((entityId, index) => {
-        this._data[entityId] = (result[index] || [])
-          .filter(state => state.state !== 'unavailable' && state.state !== 'unknown')
-          .map(state => ({ t: new Date(state.last_changed).getTime(), v: parseFloat(state.state) }))
-          .filter(point => !isNaN(point.v));
-      });
-      this._drawChart();
-    } catch (error) {
-      console.error('[puffer-history-card]', error);
-    } finally {
-      this._loading = false;
-    }
   }
 
   _drawChart() {
@@ -609,11 +746,12 @@ class PufferHistorySurface extends HTMLElement {
     const chartHeight = height - padTop - padBottom - totalDepthY;
     if (chartWidth < 20 || chartHeight < 20) return
 
-    const bucketHours = this._hours <= 24 ? 1 : this._hours <= 48 ? 2 : 6;
+    const bucketHours = this._hours <= 24 ? 1 : this._hours <= 48 ? 2 : this._hours <= 168 ? 6 : 24;
     const bucketMs = bucketHours * HOUR_MS;
     const bucketCount = Math.ceil((this._endTime - this._startTime) / bucketMs);
     const bucketWidth = chartWidth / bucketCount;
-    const hourStep = this._hours <= 24 ? 4 : this._hours <= 48 ? 8 : 24;
+    const hourStep = this._hours <= 24 ? 4 : this._hours <= 48 ? 8 : this._hours <= 168 ? 24
+      : Math.ceil(this._hours / 15 / 24) * 24;
     const values = sensors.map(entityId => Array.from({ length: bucketCount }, (_, bucket) => {
       const bucketStart = this._startTime + bucket * bucketMs;
       const bucketEnd = Math.min(bucketStart + bucketMs, this._endTime);
@@ -631,10 +769,6 @@ class PufferHistorySurface extends HTMLElement {
       y: padTop + totalDepthY + chartHeight - ((value - min_temp) / (max_temp - min_temp)) * chartHeight - z * depthY,
     });
     const edgeColor = scaleLineColor;
-    const darkTempColor = temperature => {
-      const { r, g, b } = tempToRGB(temperature, min_temp, max_temp);
-      return `rgb(${Math.round(r * 0.65)},${Math.round(g * 0.65)},${Math.round(b * 0.65)})`
-    };
 
     // Temperature axis at the front-left, with guides extending only along Z.
     const tempStep = chartHeight > 160 ? 10 : 20;
@@ -698,180 +832,84 @@ class PufferHistorySurface extends HTMLElement {
       ctx.stroke();
       ctx.fillText(`${temperature}°`, front.x - 5, front.y + 3);
     }
+    // ── Colored surface (back to front) ──────────────────────────────────────
+    const hourStepBuckets = Math.round(hourStep / bucketHours);
 
-    // Front and right exterior faces turn the temperature surface into a solid.
-    for (let bucket = 0; bucket < bucketCount; bucket++) {
-      const leftValue = vertices[0][bucket];
-      const rightValue = vertices[0][bucket + 1];
-      if (leftValue === null || rightValue === null) continue
-      const leftTop = project(bucket, 0, leftValue);
-      const rightTop = project(bucket + 1, 0, rightValue);
-      const rightBase = project(bucket + 1, 0, min_temp);
-      const leftBase = project(bucket, 0, min_temp);
-      const gradient = ctx.createLinearGradient(leftBase.x, leftBase.y, rightBase.x, rightBase.y);
-      gradient.addColorStop(0, tempToColor(leftValue, min_temp, max_temp));
-      gradient.addColorStop(1, tempToColor(rightValue, min_temp, max_temp));
-      ctx.beginPath();
-      ctx.moveTo(leftTop.x, leftTop.y);
-      ctx.lineTo(rightTop.x, rightTop.y);
-      ctx.lineTo(rightBase.x, rightBase.y);
-      ctx.lineTo(leftBase.x, leftBase.y);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
-      ctx.fill();
-    }
-
-    for (let sensor = 0; sensor < sensors.length - 1; sensor++) {
-      const frontValue = vertices[sensor][bucketCount];
-      const backValue = vertices[sensor + 1][bucketCount];
-      if (frontValue === null || backValue === null) continue
-      const frontTop = project(bucketCount, sensor, frontValue);
-      const backTop = project(bucketCount, sensor + 1, backValue);
-      const backBase = project(bucketCount, sensor + 1, min_temp);
-      const frontBase = project(bucketCount, sensor, min_temp);
-      const gradient = ctx.createLinearGradient(frontBase.x, frontBase.y, backBase.x, backBase.y);
-      gradient.addColorStop(0, tempToColor(frontValue, min_temp, max_temp));
-      gradient.addColorStop(1, tempToColor(backValue, min_temp, max_temp));
-      ctx.beginPath();
-      ctx.moveTo(frontTop.x, frontTop.y);
-      ctx.lineTo(backTop.x, backTop.y);
-      ctx.lineTo(backBase.x, backBase.y);
-      ctx.lineTo(frontBase.x, frontBase.y);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
-      ctx.fill();
-    }
-
-    // Each hourly cell connects two sensor rows, creating an X-Z temperature surface.
     for (let sensor = sensors.length - 2; sensor >= 0; sensor--) {
-      for (let bucket = 0; bucket < bucketCount; bucket++) {
-        const leftFrontValue = vertices[sensor][bucket];
-        const rightFrontValue = vertices[sensor][bucket + 1];
-        const leftBackValue = vertices[sensor + 1][bucket];
-        const rightBackValue = vertices[sensor + 1][bucket + 1];
-        if ([leftFrontValue, rightFrontValue, leftBackValue, rightBackValue].includes(null)) continue
-        const leftFront = project(bucket, sensor, leftFrontValue);
-        const rightFront = project(bucket + 1, sensor, rightFrontValue);
-        const rightBack = project(bucket + 1, sensor + 1, rightBackValue);
-        const leftBack = project(bucket, sensor + 1, leftBackValue);
-        const gradient = ctx.createLinearGradient(leftFront.x, leftFront.y, leftBack.x, leftBack.y);
-        gradient.addColorStop(0, tempToColor(leftFrontValue, min_temp, max_temp));
-        gradient.addColorStop(1, tempToColor(leftBackValue, min_temp, max_temp));
-        ctx.beginPath();
-        ctx.moveTo(leftFront.x, leftFront.y);
-        ctx.lineTo(rightFront.x, rightFront.y);
-        ctx.lineTo(rightBack.x, rightBack.y);
-        ctx.lineTo(leftBack.x, leftBack.y);
-        ctx.closePath();
-        ctx.fillStyle = gradient;
-        ctx.fill();
-      }
-    }
+      const isFirstBand = sensor === 0;
+      const isLastBand  = sensor === sensors.length - 2;
 
-    // Draw the vertical face-cell boundaries over the surface fills.
-    ctx.strokeStyle = darkTempColor(min_temp);
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    const frontBaseStart = project(0, 0, min_temp);
-    const frontBaseEnd = project(bucketCount, 0, min_temp);
-    ctx.moveTo(frontBaseStart.x, frontBaseStart.y);
-    ctx.lineTo(frontBaseEnd.x, frontBaseEnd.y);
-    ctx.stroke();
-    for (let hour = 0; hour <= this._hours; hour += hourStep) {
-      const bucket = hour / bucketHours;
-      const value = vertices[0][bucket];
-      if (value === null) continue
-      const top = project(bucket, 0, value);
-      const base = project(bucket, 0, min_temp);
-      ctx.beginPath();
-      ctx.moveTo(top.x, top.y);
-      ctx.lineTo(base.x, base.y);
-      ctx.strokeStyle = darkTempColor(value);
-      ctx.stroke();
-    }
-    if (bucketCount % (hourStep / bucketHours) !== 0 && vertices[0][bucketCount] !== null) {
-      const top = project(bucketCount, 0, vertices[0][bucketCount]);
-      const base = project(bucketCount, 0, min_temp);
-      ctx.beginPath();
-      ctx.moveTo(top.x, top.y);
-      ctx.lineTo(base.x, base.y);
-      ctx.strokeStyle = darkTempColor(vertices[0][bucketCount]);
-      ctx.stroke();
-    }
-    for (let sensor = 0; sensor < sensors.length - 1; sensor++) {
+      // Right side face at x=bucketCount
       const frontValue = vertices[sensor][bucketCount];
-      const backValue = vertices[sensor + 1][bucketCount];
-      if (frontValue === null || backValue === null) continue
-      const frontTop = project(bucketCount, sensor, frontValue);
-      const backTop = project(bucketCount, sensor + 1, backValue);
-      const backBase = project(bucketCount, sensor + 1, min_temp);
-      const frontBase = project(bucketCount, sensor, min_temp);
-      ctx.beginPath();
-      ctx.moveTo(frontTop.x, frontTop.y);
-      ctx.lineTo(backTop.x, backTop.y);
-      ctx.lineTo(backBase.x, backBase.y);
-      ctx.lineTo(frontBase.x, frontBase.y);
-      ctx.closePath();
-      const edgeGradient = ctx.createLinearGradient(frontTop.x, frontTop.y, backTop.x, backTop.y);
-      edgeGradient.addColorStop(0, darkTempColor(frontValue));
-      edgeGradient.addColorStop(1, darkTempColor(backValue));
-      ctx.strokeStyle = edgeGradient;
-      ctx.stroke();
-    }
-    // Thick sensor traces use the same temperature gradient as the history graph.
-    ctx.lineWidth = 2;
-    for (let sensor = 0; sensor < sensors.length; sensor++) {
-      const gradientStart = project(0, sensor, min_temp);
-      const gradientEnd = project(bucketCount, sensor, min_temp);
-      const gradient = ctx.createLinearGradient(gradientStart.x, gradientStart.y, gradientEnd.x, gradientEnd.y);
-      for (let bucket = 0; bucket <= bucketCount; bucket++) {
-        const value = vertices[sensor][bucket];
-        gradient.addColorStop(
-          bucket / bucketCount,
-            value === null ? '#777' : darkTempColor(value)
+      const backValue  = vertices[sensor + 1][bucketCount];
+      if (frontValue !== null && backValue !== null) {
+        const frontTop  = project(bucketCount, sensor,     frontValue);
+        const backTop   = project(bucketCount, sensor + 1, backValue);
+        const backBase  = project(bucketCount, sensor + 1, min_temp);
+        const frontBase = project(bucketCount, sensor,     min_temp);
+        const cf = tempToRGB(frontValue, min_temp, max_temp);
+        const cb = tempToRGB(backValue,  min_temp, max_temp);
+        const sideEdges = ['top', 'left'];
+        if (isFirstBand) sideEdges.push('bottom');
+        if (isLastBand)  sideEdges.push('right');
+        fillQuad(ctx,
+          { ...frontTop,  ...cf },
+          { ...backTop,   ...cb },
+          { ...backBase,  ...cb },
+          { ...frontBase, ...cf },
+          { strips: 4, highlightEdges: sideEdges, edgeWidth: 2 }
         );
       }
-      ctx.beginPath();
-      for (let bucket = 0; bucket <= bucketCount; bucket++) {
-        const value = vertices[sensor][bucket];
-        if (value === null) continue
-        const point = project(bucket, sensor, value);
-        if (bucket === 0 || vertices[sensor][bucket - 1] === null) ctx.moveTo(point.x, point.y);
-        else ctx.lineTo(point.x, point.y);
+
+      // Top surface cells
+      for (let bucket = 0; bucket < bucketCount; bucket++) {
+        const leftFrontValue  = vertices[sensor][bucket];
+        const rightFrontValue = vertices[sensor][bucket + 1];
+        const leftBackValue   = vertices[sensor + 1][bucket];
+        const rightBackValue  = vertices[sensor + 1][bucket + 1];
+        if ([leftFrontValue, rightFrontValue, leftBackValue, rightBackValue].includes(null)) continue
+        const leftFront  = project(bucket,     sensor,     leftFrontValue);
+        const rightFront = project(bucket + 1, sensor,     rightFrontValue);
+        const rightBack  = project(bucket + 1, sensor + 1, rightBackValue);
+        const leftBack   = project(bucket,     sensor + 1, leftBackValue);
+        const surfaceEdges = ['top'];
+        if (isLastBand)                                    surfaceEdges.push('bottom');
+        if (bucket > 0 && bucket % hourStepBuckets === 0) surfaceEdges.push('left');
+        fillQuad(ctx,
+          { ...leftFront,  ...tempToRGB(leftFrontValue,  min_temp, max_temp) },
+          { ...rightFront, ...tempToRGB(rightFrontValue, min_temp, max_temp) },
+          { ...rightBack,  ...tempToRGB(rightBackValue,  min_temp, max_temp) },
+          { ...leftBack,   ...tempToRGB(leftBackValue,   min_temp, max_temp) },
+          { strips: 8, highlightEdges: surfaceEdges, edgeWidth: 2 }
+        );
       }
-      ctx.strokeStyle = gradient;
-      ctx.stroke();
     }
 
-    // Outline the exposed front, left, and right edges.
-    const frontGradient = ctx.createLinearGradient(
-      project(0, 0, min_temp).x, project(0, 0, min_temp).y,
-      project(bucketCount, 0, min_temp).x, project(bucketCount, 0, min_temp).y
-    );
-    for (let bucket = 0; bucket <= bucketCount; bucket++) {
-      const value = vertices[0][bucket];
-      frontGradient.addColorStop(bucket / bucketCount, value === null ? '#777' : darkTempColor(value));
+    // Front face (z=0 vertical wall) — drawn last so it occludes back elements.
+    for (let bucket = 0; bucket < bucketCount; bucket++) {
+      const leftValue  = vertices[0][bucket];
+      const rightValue = vertices[0][bucket + 1];
+      if (leftValue === null || rightValue === null) continue
+      const leftTop   = project(bucket,     0, leftValue);
+      const rightTop  = project(bucket + 1, 0, rightValue);
+      const rightBase = project(bucket + 1, 0, min_temp);
+      const leftBase  = project(bucket,     0, min_temp);
+      const cl = tempToRGB(leftValue,  min_temp, max_temp);
+      const cr = tempToRGB(rightValue, min_temp, max_temp);
+      const frontEdges = ['top', 'bottom'];
+      if (bucket % hourStepBuckets === 0) frontEdges.push('left');
+      if (bucket === bucketCount - 1)     frontEdges.push('right');
+      fillQuad(ctx,
+        { ...leftTop,   ...cl },
+        { ...rightTop,  ...cr },
+        { ...rightBase, ...cr },
+        { ...leftBase,  ...cl },
+        { strips: 8, highlightEdges: frontEdges, edgeWidth: 2 }
+      );
     }
-    ctx.strokeStyle = frontGradient;
-    ctx.beginPath();
-    for (let bucket = 0; bucket <= bucketCount; bucket++) {
-      const value = vertices[0][bucket];
-      if (value === null) continue
-      const point = project(bucket, 0, value);
-      if (bucket === 0 || vertices[0][bucket - 1] === null) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    }
-    ctx.stroke();
-    const frontLeftValue = vertices[0][0];
-    if (frontLeftValue !== null) {
-      const frontLeftTop = project(0, 0, frontLeftValue);
-      const frontLeftBase = project(0, 0, min_temp);
-      ctx.beginPath();
-      ctx.moveTo(frontLeftTop.x, frontLeftTop.y);
-      ctx.lineTo(frontLeftBase.x, frontLeftBase.y);
-      ctx.strokeStyle = darkTempColor(frontLeftValue);
-      ctx.stroke();
-    }
+
+    // Left face connecting sensors at x=0 (scale color, not temperature color).
+    ctx.lineWidth = 1;
     ctx.strokeStyle = edgeColor;
     ctx.beginPath();
     for (let sensor = 0; sensor < sensors.length; sensor++) {
@@ -882,51 +920,13 @@ class PufferHistorySurface extends HTMLElement {
       else ctx.lineTo(point.x, point.y);
     }
     ctx.stroke();
-    const rightGradient = ctx.createLinearGradient(
-      project(bucketCount, 0, min_temp).x, project(bucketCount, 0, min_temp).y,
-      project(bucketCount, sensors.length - 1, min_temp).x, project(bucketCount, sensors.length - 1, min_temp).y
-    );
-    for (let sensor = 0; sensor < sensors.length; sensor++) {
-      const value = vertices[sensor][bucketCount];
-      rightGradient.addColorStop(sensor / (sensors.length - 1), value === null ? '#777' : darkTempColor(value));
-    }
-    ctx.strokeStyle = rightGradient;
-    ctx.beginPath();
-    for (let sensor = 0; sensor < sensors.length; sensor++) {
-      const value = vertices[sensor][bucketCount];
-      if (value === null) continue
-      const point = project(bucketCount, sensor, value);
-      if (sensor === 0 || vertices[sensor - 1][bucketCount] === null) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    }
-    ctx.stroke();
 
-    ctx.lineWidth = 2;
+    // Time labels.
     ctx.fillStyle = scaleTextColor;
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'center';
     for (let hour = hourStep; hour < this._hours; hour += hourStep) {
       const x = padLeft + (hour / this._hours) * chartWidth;
-      ctx.beginPath();
-      const bucket = Math.min(hour / bucketHours, bucketCount - 1);
-      const gradientStart = project(bucket, 0, min_temp);
-      const gradientEnd = project(bucket, sensors.length - 1, min_temp);
-      const gradient = ctx.createLinearGradient(gradientStart.x, gradientStart.y, gradientEnd.x, gradientEnd.y);
-      for (let sensor = 0; sensor < sensors.length; sensor++) {
-        const value = vertices[sensor][bucket];
-        const stop = sensors.length === 1 ? 0 : sensor / (sensors.length - 1);
-        gradient.addColorStop(stop, value === null ? '#777' : darkTempColor(value));
-        if (value === null) continue
-        const point = project(bucket, sensor, value);
-        if (sensor === 0 || vertices[sensor - 1][bucket] === null) ctx.moveTo(point.x, point.y);
-        else ctx.lineTo(point.x, point.y);
-      }
-      if (sensors.length === 1) {
-        const value = vertices[0][bucket];
-        gradient.addColorStop(1, value === null ? '#777' : darkTempColor(value));
-      }
-      ctx.strokeStyle = gradient;
-      ctx.stroke();
       const time = new Date(this._startTime + hour * HOUR_MS);
       const label = this._hours <= 48
         ? `${time.getHours().toString().padStart(2, '0')}:00`

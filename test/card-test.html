@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>puffer-history-card test</title>
+  <style>
+    body {
+      --secondary-text-color: #aaa;
+      --divider-color: #444;
+      --primary-text-color: #e0e0e0;
+      --primary-color: #03a9f4;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      font-family: sans-serif;
+      padding: 24px;
+      margin: 0;
+    }
+    h1 { font-size: 1.3em; margin: 0 0 4px; }
+    h2 { font-size: 1em; color: #aaa; margin: 32px 0 6px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+    .desc { font-size: 11px; color: #666; margin: 0 0 6px; }
+    .example { max-width: 760px; }
+  </style>
+</head>
+<body>
+
+<h1>puffer-history-card — ribbon view test (z-axis)</h1>
+<p style="font-size:12px;color:#777;margin:0 0 8px">Requires a local server — run <code>npm run serve</code> then open this page.</p>
+
+<div id="app"></div>
+
+<script type="module">
+import '../src/puffer-history-card.js'
+import '../src/puffer-history-surface.js'
+
+// ─── Synthetic data helpers ───────────────────────────────────────────────────
+function makeSeries(startTime, endTime, intervalMs, base, swing, phase = 0) {
+  const pts = []
+  for (let t = startTime; t <= endTime; t += intervalMs) {
+    const h = (t - startTime) / 3600000
+    const v = base + swing * Math.sin((h * 2 * Math.PI / 24) + phase)
+    pts.push({ t, v: Math.max(20, Math.min(95, v)) })
+  }
+  return pts
+}
+
+function addExample(title, desc, card) {
+  const wrap = document.createElement('div')
+  wrap.className = 'example'
+  const h2 = document.createElement('h2')
+  h2.textContent = title
+  const p = document.createElement('p')
+  p.className = 'desc'
+  p.textContent = desc
+  wrap.appendChild(h2)
+  wrap.appendChild(p)
+  wrap.appendChild(card)
+  document.getElementById('app').appendChild(wrap)
+}
+
+function makeCard(config, data, startTime, endTime, hours) {
+  const el = document.createElement('puffer-history-card')
+  el.style.cssText = 'display:block;width:100%'
+  // Append to live DOM first so offsetWidth is real when _drawChart runs
+  document.getElementById('app').appendChild(el)
+  el.setConfig(config)
+  el._startTime = startTime
+  el._endTime   = endTime
+  el._hours     = hours
+  el._data      = data
+  el._redraw()
+  el.remove()
+  return el
+}
+
+// ─── Examples ─────────────────────────────────────────────────────────────────
+const NOW       = Date.now()
+const START_24  = NOW - 24  * 3600000
+const START_48  = NOW - 48  * 3600000
+const START_168 = NOW - 168 * 3600000
+
+// 1 · Single sensor — no z-axis (baseline)
+;(function() {
+  const sensors = ['sensor.single']
+  const data = { 'sensor.single': makeSeries(START_24, NOW, 1800000, 58, 20, -Math.PI * 0.5) }
+  addExample(
+    '1 · Single sensor — 24 h (no z-axis)',
+    'One ribbon, flat 2D chart. Baseline for comparison.',
+    makeCard({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+
+// 2 · Three sensors — moderate z-axis
+;(function() {
+  const sensors = ['sensor.bot', 'sensor.mid', 'sensor.top']
+  const data = {
+    'sensor.bot': makeSeries(START_24, NOW, 1800000, 32, 10, -Math.PI * 0.5),
+    'sensor.mid': makeSeries(START_24, NOW, 1800000, 55, 14, -Math.PI * 0.5 + 0.4),
+    'sensor.top': makeSeries(START_24, NOW, 1800000, 73, 12, -Math.PI * 0.5 + 0.7),
+  }
+  addExample(
+    '2 · Three sensors — 24 h (3-ribbon z-axis)',
+    'Three ribbons at different depths. Cold (blue) in front, hot (red/orange) at back.',
+    makeCard({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+
+// 3 · Five sensors — full z-axis
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 25, swing:  8, phase: -Math.PI * 0.5 + Math.PI       },
+    { base: 40, swing: 12, phase: -Math.PI * 0.5 + Math.PI * 0.75 },
+    { base: 57, swing: 15, phase: -Math.PI * 0.5 + Math.PI * 0.5  },
+    { base: 72, swing: 13, phase: -Math.PI * 0.5 + Math.PI * 0.25 },
+    { base: 84, swing:  8, phase: -Math.PI * 0.5                   },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_24, NOW, 900000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '3 · Five sensors — 24 h (full z-axis, 15-min samples)',
+    'Five stacked ribbons at different depths — this is the z-axis. Bottom sensor (s0) is cold/blue in front; top sensor (s4) is hot/red at the back. Each ribbon is offset by DEPTH_X=22 / DEPTH_Y=11 pixels.',
+    makeCard({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+
+// 4 · Five sensors — 48 h
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 28, swing:  9, phase: 0 },
+    { base: 43, swing: 13, phase: 0.3 },
+    { base: 58, swing: 16, phase: 0.6 },
+    { base: 71, swing: 14, phase: 0.9 },
+    { base: 82, swing: 11, phase: 1.2 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_48, NOW, 3600000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '4 · Five sensors — 48 h',
+    '48-hour view, hourly samples. Ribbons span two daily cycles.',
+    makeCard({ sensors }, data, START_48, NOW, 48)
+  )
+})()
+
+// 5 · Five sensors — 7 days
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 28, swing: 10, phase: 0   },
+    { base: 43, swing: 14, phase: 0.4 },
+    { base: 58, swing: 17, phase: 0.8 },
+    { base: 71, swing: 15, phase: 1.2 },
+    { base: 82, swing: 12, phase: 1.6 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_168, NOW, 3600000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '5 · Five sensors — 7 days',
+    'Week-long view with day.month. time labels.',
+    makeCard({ sensors }, data, START_168, NOW, 168)
+  )
+})()
+
+// ════════════════════════════════════════════════════════════════════════════
+// Surface view (puffer-history-surface) — same data, different visualization
+// ════════════════════════════════════════════════════════════════════════════
+
+function makeSurface(config, data, startTime, endTime, hours) {
+  const el = document.createElement('puffer-history-surface')
+  el.style.cssText = 'display:block;width:100%'
+  document.getElementById('app').appendChild(el)
+  el.setConfig(config)
+  el.setData(data, startTime, endTime, hours)
+  el.remove()
+  return el
+}
+
+// S1 · Single sensor — baseline
+;(function() {
+  const sensors = ['sensor.single']
+  const data = { 'sensor.single': makeSeries(START_24, NOW, 1800000, 58, 20, -Math.PI * 0.5) }
+  addExample(
+    'S1 · Surface — single sensor 24 h',
+    'One sensor: flat surface with front and right side faces. Same data as example 1.',
+    makeSurface({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+
+// S2 · Three sensors
+;(function() {
+  const sensors = ['sensor.bot', 'sensor.mid', 'sensor.top']
+  const data = {
+    'sensor.bot': makeSeries(START_24, NOW, 1800000, 32, 10, -Math.PI * 0.5),
+    'sensor.mid': makeSeries(START_24, NOW, 1800000, 55, 14, -Math.PI * 0.5 + 0.4),
+    'sensor.top': makeSeries(START_24, NOW, 1800000, 73, 12, -Math.PI * 0.5 + 0.7),
+  }
+  addExample(
+    'S2 · Surface — three sensors 24 h',
+    'Three sensors form a continuous temperature surface. Same data as example 2.',
+    makeSurface({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+
+// S3 · Five sensors — full depth surface
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 45, swing:  8, phase: -Math.PI * 0.5 + Math.PI       },
+    { base: 45, swing: 12, phase: -Math.PI * 0.5 + Math.PI * 0.75 },
+    { base: 57, swing: 15, phase: -Math.PI * 0.5 + Math.PI * 0.5  },
+    { base: 72, swing: 13, phase: -Math.PI * 0.5 + Math.PI * 0.25 },
+    { base: 73, swing:  8, phase: -Math.PI * 0.5                   },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => { const p = params[i]; data[id] = makeSeries(START_24, NOW, 900000, p.base, p.swing, p.phase) })
+  addExample(
+    'S3 · Surface — five sensors 24 h (same data as ribbon example 3)',
+    'Five sensors as a continuous 3D surface. The depth (z) axis is the same data shown in example 3 as separate ribbons.',
+    makeSurface({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+
+// S4 · Five sensors — 7 days
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 28, swing: 10, phase: 0   },
+    { base: 43, swing: 14, phase: 0.4 },
+    { base: 58, swing: 17, phase: 0.8 },
+    { base: 71, swing: 15, phase: 1.2 },
+    { base: 82, swing: 12, phase: 1.6 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => { const p = params[i]; data[id] = makeSeries(START_168, NOW, 3600000, p.base, p.swing, p.phase) })
+  addExample(
+    'S4 · Surface — five sensors 7 days',
+    'Week-long surface view with 6-hour buckets. Same data as ribbon example 5.',
+    makeSurface({ sensors }, data, START_168, NOW, 168)
+  )
+})()
+
+// ════════════════════════════════════════════════════════════════════════════
+// Heatmap view (puffer-history-card view: 'heatmap') — same card, different view
+// ════════════════════════════════════════════════════════════════════════════
+
+// H1 · Single sensor — heatmap baseline
+;(function() {
+  const sensors = ['sensor.single']
+  const data = { 'sensor.single': makeSeries(START_24, NOW, 1800000, 58, 20, -Math.PI * 0.5) }
+  addExample(
+    'H1 · Heatmap card — single sensor 24 h',
+    'puffer-history-card with view: heatmap. Same data as example 1.',
+    makeCard({ sensors, view: 'heatmap' }, data, START_24, NOW, 24)
+  )
+})()
+
+// H2 · Five sensors — full depth
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 45, swing:  8, phase: -Math.PI * 0.5 + Math.PI       },
+    { base: 45, swing: 12, phase: -Math.PI * 0.5 + Math.PI * 0.75 },
+    { base: 57, swing: 15, phase: -Math.PI * 0.5 + Math.PI * 0.5  },
+    { base: 72, swing: 13, phase: -Math.PI * 0.5 + Math.PI * 0.25 },
+    { base: 73, swing:  8, phase: -Math.PI * 0.5                   },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => { const p = params[i]; data[id] = makeSeries(START_24, NOW, 900000, p.base, p.swing, p.phase) })
+  addExample(
+    'H2 · Heatmap card — five sensors 24 h (same data as S3)',
+    'puffer-history-card with view: heatmap showing the 3D surface. Same data as S3.',
+    makeCard({ sensors, view: 'heatmap' }, data, START_24, NOW, 24)
+  )
+})()
+
+// H3 · Five sensors — 7 days
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 28, swing: 10, phase: 0   },
+    { base: 43, swing: 14, phase: 0.4 },
+    { base: 58, swing: 17, phase: 0.8 },
+    { base: 71, swing: 15, phase: 1.2 },
+    { base: 82, swing: 12, phase: 1.6 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => { const p = params[i]; data[id] = makeSeries(START_168, NOW, 3600000, p.base, p.swing, p.phase) })
+  addExample(
+    'H3 · Heatmap card — five sensors 7 days',
+    'puffer-history-card with view: heatmap over a full week. Same data as S4.',
+    makeCard({ sensors, view: 'heatmap' }, data, START_168, NOW, 168)
+  )
+})()
+</script>
+</body>
+</html>

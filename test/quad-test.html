@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Quad Primitive Test</title>
+  <style>
+    body { background: #1a1a2e; color: #e0e0e0; font-family: sans-serif; padding: 24px; margin: 0; }
+    h1 { font-size: 1.3em; margin: 0 0 4px; }
+    h2 { font-size: 1em; color: #aaa; margin: 32px 0 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+    .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+    .cell { display: flex; flex-direction: column; gap: 4px; }
+    .cell label { font-size: 11px; color: #888; }
+    canvas { background: #111; display: block; }
+    .strip-compare { display: flex; gap: 2px; align-items: flex-end; }
+    .strip-compare label { writing-mode: vertical-lr; font-size: 10px; color: #666; padding-bottom: 4px; }
+  </style>
+</head>
+<body>
+
+<h1>Quad Primitive — fillQuad test</h1>
+<p style="font-size:12px;color:#777;margin:0 0 8px">Requires a local server — run <code>npm run serve</code> then open this page.</p>
+
+<h2>1 · Basic corner colours</h2>
+<div class="row" id="sec1"></div>
+
+<h2>2 · Parallelogram quads (history-surface style)</h2>
+<div class="row" id="sec2"></div>
+
+<h2>3 · Edge highlighting</h2>
+<div class="row" id="sec3"></div>
+
+<h2>4 · Strip count comparison (bilinear quality vs. old single-gradient)</h2>
+<div class="strip-compare" id="sec4"></div>
+
+<h2>5 · Temperature surface preview</h2>
+<div class="row" id="sec5"></div>
+
+<script type="module">
+import { fillQuad } from '../src/canvas-quad.js'
+import { tempToRGB } from '../src/temperature-color.js'
+
+function darkTempRGB(temp, minTemp = 20, maxTemp = 95) {
+  const { r, g, b } = tempToRGB(temp, minTemp, maxTemp)
+  return { r: Math.round(r * 0.65), g: Math.round(g * 0.65), b: Math.round(b * 0.65) }
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  return c
+}
+function addCell(sectionId, label, canvas) {
+  const cell = document.createElement('div')
+  cell.className = 'cell'
+  const lbl = document.createElement('label')
+  lbl.textContent = label
+  cell.appendChild(canvas)
+  cell.appendChild(lbl)
+  document.getElementById(sectionId).appendChild(cell)
+}
+
+// ─── Section 1 · Basic corner colours ────────────────────────────────────────
+;(function sec1() {
+  const W = 140, H = 100
+
+  // axis-aligned rectangle
+  ;(function() {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    fillQuad(ctx,
+      { x: 10, y: 10, r: 220, g:  40, b:  40 }, // tl: red
+      { x: W-10, y: 10, r:  40, g:  40, b: 220 }, // tr: blue
+      { x: W-10, y: H-10, r:  40, g: 180, b:  40 }, // br: green
+      { x: 10, y: H-10, r: 220, g: 180, b:  10 }, // bl: yellow
+    )
+    addCell('sec1', 'Rectangle — 4 corner colours', cv)
+  })()
+
+  // pure horizontal gradient (all-same vertically)
+  ;(function() {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    fillQuad(ctx,
+      { x: 10, y: 10, r: 220, g: 40, b: 40 },
+      { x: W-10, y: 10, r: 40, g: 40, b: 220 },
+      { x: W-10, y: H-10, r: 40, g: 40, b: 220 },
+      { x: 10, y: H-10, r: 220, g: 40, b: 40 },
+    )
+    addCell('sec1', 'Horizontal gradient only', cv)
+  })()
+
+  // pure vertical gradient
+  ;(function() {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    fillQuad(ctx,
+      { x: 10, y: 10, r: 220, g: 40, b: 40 },
+      { x: W-10, y: 10, r: 220, g: 40, b: 40 },
+      { x: W-10, y: H-10, r: 40, g: 40, b: 220 },
+      { x: 10, y: H-10, r: 40, g: 40, b: 220 },
+    )
+    addCell('sec1', 'Vertical gradient only', cv)
+  })()
+
+  // diagonal (blue tl, red br, rest mixed)
+  ;(function() {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    fillQuad(ctx,
+      { x: 10, y: 10, r:  10, g:  10, b: 220 },
+      { x: W-10, y: 10, r: 130, g: 100, b: 130 },
+      { x: W-10, y: H-10, r: 220, g:  30, b:  30 },
+      { x: 10, y: H-10, r: 130, g: 100, b: 130 },
+    )
+    addCell('sec1', 'Diagonal (blue→red)', cv)
+  })()
+})()
+
+// ─── Section 2 · Parallelogram quads ─────────────────────────────────────────
+;(function sec2() {
+  const W = 180, H = 130
+  const dX = 24, dY = 20  // depth offsets (like in history-surface)
+  const pad = 12
+
+  // Single parallelogram cell
+  ;(function() {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    // front face (z=0), back face offset by (dX, -dY)
+    const x0 = pad, x1 = W - pad - dX
+    const y0 = pad + dY, y1 = H - pad
+    fillQuad(ctx,
+      { x: x0,       y: y0 - dY, r: 220, g:  40, b:  40 },  // tl (back-top)
+      { x: x1,       y: y0 - dY, r:  40, g:  40, b: 220 },  // tr (back-top)
+      { x: x1 + dX,  y: y1 - dY, r:  40, g:  40, b: 220 },  // br (front-top)
+      { x: x0 + dX,  y: y1 - dY, r: 220, g:  40, b:  40 },  // bl (front-top)
+      { highlightEdges: ['top', 'left', 'right'], edgeWidth: 1.5 }
+    )
+    addCell('sec2', 'Single parallelogram + edges', cv)
+  })()
+
+  // Strip of parallelogram cells side-by-side
+  ;(function() {
+    const W2 = 300, H2 = 130
+    const cv = makeCanvas(W2, H2)
+    const ctx = cv.getContext('2d')
+    const nCells = 5
+    const totalW = W2 - pad * 2 - dX
+    const cellW = totalW / nCells
+    for (let i = 0; i < nCells; i++) {
+      const frac = i / (nCells - 1)
+      const r0 = Math.round(13  + (183 - 13) * frac)
+      const g0 = Math.round(71  + (28  - 71) * frac)
+      const b0 = Math.round(161 + (28  - 161) * frac)
+      const r1 = Math.round(13  + (183 - 13) * ((i+1)/(nCells-1)))
+      const g1 = Math.round(71  + (28  - 71) * ((i+1)/(nCells-1)))
+      const b1 = Math.round(161 + (28  - 161) * ((i+1)/(nCells-1)))
+      const x0 = pad + i * cellW
+      const x1 = x0 + cellW
+      const yTop = pad + dY
+      const yBot = H2 - pad
+      fillQuad(ctx,
+        { x: x0,      y: yTop,      r: r0, g: g0, b: b0 },
+        { x: x1,      y: yTop,      r: r1, g: g1, b: b1 },
+        { x: x1 + dX, y: yBot,      r: r1, g: g1, b: b1 },
+        { x: x0 + dX, y: yBot,      r: r0, g: g0, b: b0 },
+        { highlightEdges: ['top', 'left'], edgeWidth: 1 }
+      )
+    }
+    addCell('sec2', 'Five cells — temperature ramp', cv)
+  })()
+})()
+
+// ─── Section 3 · Edge highlighting ───────────────────────────────────────────
+;(function sec3() {
+  const W = 120, H = 90
+  const combos = [
+    { label: 'no edges',         edges: [] },
+    { label: 'all edges',        edges: ['top','right','bottom','left'] },
+    { label: 'top + left',       edges: ['top','left'] },
+    { label: 'bottom + right',   edges: ['bottom','right'] },
+    { label: 'top only',         edges: ['top'] },
+  ]
+  for (const { label, edges } of combos) {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    const r0 = { r: 10, g: 90, b: 200 }, r1 = { r: 200, g: 90, b: 10 }
+    const r2 = { r: 200, g: 10, b: 10 }, r3 = { r: 10, g: 200, b: 90 }
+    fillQuad(ctx,
+      { x: 15, y: 15, ...r0 },
+      { x: W-15, y: 15, ...r1 },
+      { x: W-15, y: H-15, ...r2 },
+      { x: 15, y: H-15, ...r3 },
+      { highlightEdges: edges, edgeWidth: 2 }
+    )
+    addCell('sec3', label, cv)
+  }
+})()
+
+// ─── Section 4 · Strip count comparison ──────────────────────────────────────
+;(function sec4() {
+  const W = 140, H = 100
+  const stripCounts = [
+    { n: 0, label: 'old: 1 linear\ngradient' },
+    { n: 1, label: '1 strip' },
+    { n: 2, label: '2 strips' },
+    { n: 4, label: '4 strips' },
+    { n: 8, label: '8 strips' },
+    { n: 32, label: '32 strips' },
+  ]
+  // Difficult case: strong diagonal gradient — top-left cool, bottom-right hot
+  const tl = { r:  13, g:  71, b: 161 }
+  const tr = { r: 124, g: 179, b:  66 }
+  const br = { r: 183, g:  28, b:  28 }
+  const bl = { r: 124, g: 179, b:  66 }
+
+  for (const { n, label } of stripCounts) {
+    const cv = makeCanvas(W, H)
+    const ctx = cv.getContext('2d')
+    if (n === 0) {
+      // old approach: single linear gradient left→right using averaged top colors
+      const avgL = { r: (tl.r + bl.r)/2, g: (tl.g + bl.g)/2, b: (tl.b + bl.b)/2 }
+      const avgR = { r: (tr.r + br.r)/2, g: (tr.g + br.g)/2, b: (tr.b + br.b)/2 }
+      const g = ctx.createLinearGradient(10, 0, W-10, 0)
+      g.addColorStop(0, `rgb(${Math.round(avgL.r)},${Math.round(avgL.g)},${Math.round(avgL.b)})`)
+      g.addColorStop(1, `rgb(${Math.round(avgR.r)},${Math.round(avgR.g)},${Math.round(avgR.b)})`)
+      ctx.beginPath()
+      ctx.rect(10, 10, W-20, H-20)
+      ctx.fillStyle = g
+      ctx.fill()
+    } else {
+      fillQuad(ctx,
+        { x: 10, y: 10, ...tl },
+        { x: W-10, y: 10, ...tr },
+        { x: W-10, y: H-10, ...br },
+        { x: 10, y: H-10, ...bl },
+        { strips: n }
+      )
+    }
+    const cell = document.createElement('div')
+    cell.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px'
+    const lbl = document.createElement('label')
+    lbl.style.cssText = 'font-size:10px;color:#888;text-align:center;white-space:pre-line'
+    lbl.textContent = label
+    cell.appendChild(cv)
+    cell.appendChild(lbl)
+    document.getElementById('sec4').appendChild(cell)
+  }
+})()
+
+// ─── Section 5 · Temperature surface preview ─────────────────────────────────
+;(function sec5() {
+  const W = 500, H = 280
+  const cv = makeCanvas(W, H)
+  const ctx = cv.getContext('2d')
+
+  const nSensors = 5
+  const nBuckets = 24
+  const dX = 18, dY = 18
+  const padL = 42, padR = 18, padT = 12, padB = 36
+  const totalDX = (nSensors - 1) * dX   // 72
+  const totalDY = (nSensors - 1) * dY   // 72
+  const chartW = W - padL - padR - totalDX   // 368
+  const chartH = H - padT - padB - totalDY   // 160
+  const cellW  = chartW / nBuckets
+  const MIN = 20, MAX = 95
+
+  const temps = Array.from({ length: nSensors }, (_, s) =>
+    Array.from({ length: nBuckets + 1 }, (_, b) => {
+      const base = 35 + s * 10
+      const swing = 20 - s * 2
+      return base + swing * Math.sin((b / nBuckets) * Math.PI * 2 - s * 0.4)
+    })
+  )
+
+  // z=0 front, z=nSensors-1 back — matches puffer-history-surface projection
+  const project = (bucket, z, value) => ({
+    x: padL + bucket * cellW + z * dX,
+    y: padT + totalDY + chartH - ((value - MIN) / (MAX - MIN)) * chartH - z * dY,
+  })
+  const dark = v => { const { r, g, b } = darkTempRGB(v, MIN, MAX); return `rgb(${r},${g},${b})` }
+
+  const lineColor = '#444'
+  const textColor = '#aaa'
+  const tempStep = 10
+  const rearLeftX  = padL + totalDX
+  const rearRightX = padL + totalDX + chartW
+  ctx.font = '10px sans-serif'
+  ctx.lineWidth = 1
+
+  // ── Rear face grid lines (drawn first so surface paints over them) ──────────
+  ctx.strokeStyle = lineColor
+  // Rear left vertical axis
+  ctx.beginPath()
+  ctx.moveTo(rearLeftX, padT)
+  ctx.lineTo(rearLeftX, padT + chartH)
+  ctx.stroke()
+  // Rear right vertical
+  ctx.beginPath()
+  ctx.moveTo(rearRightX, padT)
+  ctx.lineTo(rearRightX, padT + chartH)
+  ctx.stroke()
+  // Rear horizontal guides at each temperature
+  for (let t = Math.ceil(MIN / tempStep) * tempStep; t <= MAX; t += tempStep) {
+    const ry = padT + chartH - ((t - MIN) / (MAX - MIN)) * chartH
+    ctx.beginPath()
+    ctx.moveTo(rearLeftX, ry)
+    ctx.lineTo(rearRightX, ry)
+    ctx.stroke()
+  }
+
+  // ── Diagonal depth connections at each temperature (front axis → rear axis) ─
+  for (let t = Math.ceil(MIN / tempStep) * tempStep; t <= MAX; t += tempStep) {
+    const frac = (t - MIN) / (MAX - MIN)
+    const frontY = padT + totalDY + chartH - frac * chartH
+    const rearY  = padT +           chartH - frac * chartH
+    ctx.strokeStyle = lineColor
+    ctx.beginPath()
+    ctx.moveTo(padL, frontY)
+    ctx.lineTo(rearLeftX, rearY)
+    ctx.stroke()
+  }
+
+  // ── Surface cells back to front ──────────────────────────────────────────────
+  for (let z = nSensors - 2; z >= 0; z--) {
+    for (let b = 0; b < nBuckets; b++) {
+      const lfv = temps[z][b],     rfv = temps[z][b + 1]
+      const lbv = temps[z+1][b],   rbv = temps[z+1][b + 1]
+      fillQuad(ctx,
+        { ...project(b,     z,   lfv), ...tempToRGB(lfv, MIN, MAX) },
+        { ...project(b + 1, z,   rfv), ...tempToRGB(rfv, MIN, MAX) },
+        { ...project(b + 1, z+1, rbv), ...tempToRGB(rbv, MIN, MAX) },
+        { ...project(b,     z+1, lbv), ...tempToRGB(lbv, MIN, MAX) },
+        { strips: 16 }
+      )
+    }
+  }
+
+  // ── Front temperature axis (over surface) ────────────────────────────────────
+  ctx.strokeStyle = lineColor
+  ctx.lineWidth = 1
+  // Vertical axis line
+  ctx.beginPath()
+  ctx.moveTo(padL, padT + totalDY)
+  ctx.lineTo(padL, padT + totalDY + chartH)
+  ctx.stroke()
+  // Front floor baseline
+  ctx.beginPath()
+  ctx.moveTo(padL, padT + totalDY + chartH)
+  ctx.lineTo(padL + chartW, padT + totalDY + chartH)
+  ctx.stroke()
+  // Temperature ticks and labels
+  ctx.fillStyle = textColor
+  ctx.textAlign = 'right'
+  for (let t = Math.ceil(MIN / tempStep) * tempStep; t <= MAX; t += tempStep) {
+    const fy = padT + totalDY + chartH - ((t - MIN) / (MAX - MIN)) * chartH
+    ctx.beginPath()
+    ctx.moveTo(padL - 3, fy)
+    ctx.lineTo(padL, fy)
+    ctx.stroke()
+    ctx.fillText(`${t}°`, padL - 5, fy + 3)
+  }
+
+  // ── Time axis ticks and labels ───────────────────────────────────────────────
+  const timeAxisY = padT + totalDY + chartH
+  ctx.textAlign = 'center'
+  for (let b = 0; b <= nBuckets; b += 6) {
+    const x = padL + b * cellW
+    ctx.strokeStyle = lineColor
+    ctx.beginPath()
+    ctx.moveTo(x, timeAxisY)
+    ctx.lineTo(x, timeAxisY + 4)
+    ctx.stroke()
+    ctx.fillText(`${b}h`, x, timeAxisY + 14)
+  }
+  // Rear time ticks
+  for (let b = 0; b <= nBuckets; b += 6) {
+    const pt = project(b, nSensors - 1, MAX)
+    ctx.strokeStyle = lineColor
+    ctx.beginPath()
+    ctx.moveTo(pt.x, pt.y)
+    ctx.lineTo(pt.x, padT + chartH)
+    ctx.stroke()
+    ctx.fillText(`${b}h`, pt.x, padT + chartH - 4)
+  }
+
+  // ── Sensor traces (topmost layer) ────────────────────────────────────────────
+  ctx.lineWidth = 1.5
+  for (let z = 0; z < nSensors; z++) {
+    ctx.strokeStyle = dark(temps[z][Math.floor(nBuckets / 2)])
+    ctx.beginPath()
+    for (let b = 0; b <= nBuckets; b++) {
+      const p = project(b, z, temps[z][b])
+      b === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)
+    }
+    ctx.stroke()
+  }
+
+  addCell('sec5', '5 sensors × 24 h with coordinate system', cv)
+})()
+</script>
+</body>
+</html>

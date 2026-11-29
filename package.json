@@ -6,7 +6,8 @@
   "scripts": {
     "build": "rollup -c",
     "dev": "rollup -c --watch",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "serve": "npx serve ."
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

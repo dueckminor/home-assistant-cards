@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>puffer-history-heatmap test</title>
+  <style>
+    body {
+      --secondary-text-color: #aaa;
+      --divider-color: #444;
+      --primary-text-color: #e0e0e0;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      font-family: sans-serif;
+      padding: 24px;
+      margin: 0;
+    }
+    h1 { font-size: 1.3em; margin: 0 0 4px; }
+    h2 { font-size: 1em; color: #aaa; margin: 32px 0 6px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+    .desc { font-size: 11px; color: #666; margin: 0 0 6px; }
+    .example { max-width: 760px; }
+  </style>
+</head>
+<body>
+
+<h1>puffer-history-heatmap — 2D cross-section test</h1>
+<p style="font-size:12px;color:#777;margin:0 0 8px">
+  X axis = time &nbsp;·&nbsp; Y axis = sensor depth &nbsp;·&nbsp; color = temperature.<br>
+  Requires a local server — run <code>npm run serve</code> then open this page.
+</p>
+
+<div id="app"></div>
+
+<script type="module">
+import '../src/puffer-history-heatmap.js'
+
+// ─── Synthetic data helpers ───────────────────────────────────────────────────
+function makeSeries(startTime, endTime, intervalMs, base, swing, phase = 0) {
+  const pts = []
+  for (let t = startTime; t <= endTime; t += intervalMs) {
+    const h = (t - startTime) / 3600000
+    const v = base + swing * Math.sin((h * 2 * Math.PI / 24) + phase)
+    pts.push({ t, v: Math.max(20, Math.min(95, v)) })
+  }
+  return pts
+}
+
+function addExample(title, desc, el) {
+  const wrap = document.createElement('div')
+  wrap.className = 'example'
+  const h2 = document.createElement('h2')
+  h2.textContent = title
+  const p = document.createElement('p')
+  p.className = 'desc'
+  p.textContent = desc
+  wrap.appendChild(h2)
+  wrap.appendChild(p)
+  wrap.appendChild(el)
+  document.getElementById('app').appendChild(wrap)
+}
+
+function makeHeatmap(config, data, startTime, endTime, hours) {
+  const el = document.createElement('puffer-history-heatmap')
+  el.style.cssText = 'display:block;width:100%'
+  document.getElementById('app').appendChild(el)
+  el.setConfig(config)
+  el.setData(data, startTime, endTime, hours)
+  el.remove()
+  return el
+}
+
+// ─── Examples ─────────────────────────────────────────────────────────────────
+const NOW       = Date.now()
+const START_24  = NOW - 24  * 3600000
+const START_48  = NOW - 48  * 3600000
+const START_168 = NOW - 168 * 3600000
+
+// 1 · Stratified tank 24h — clearest demo
+;(function() {
+  const sensors = ['s.bot', 's.lo', 's.mid', 's.hi', 's.top']
+  const labels  = ['bottom', 'low', 'middle', 'high', 'top']
+  // Tank heats from top down: top reacts immediately, bottom lags by ~6h
+  const params = [
+    { base: 28, swing: 10, phase: -Math.PI * 0.5 + Math.PI * 1.5 },  // bottom — cold, lags
+    { base: 43, swing: 13, phase: -Math.PI * 0.5 + Math.PI * 1.1 },
+    { base: 58, swing: 16, phase: -Math.PI * 0.5 + Math.PI * 0.75 },
+    { base: 72, swing: 13, phase: -Math.PI * 0.5 + Math.PI * 0.4 },
+    { base: 83, swing:  8, phase: -Math.PI * 0.5                   },  // top — hot, leads
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_24, NOW, 1800000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '1 · Stratified tank — 24 h (thermocline dynamics)',
+    'Bottom (cold/blue) at the bottom of the chart, top (hot/red) at the top. ' +
+    'Color bands shift as the thermocline rises and falls. The top sensor leads, ' +
+    'the bottom sensor lags by ~6 h — typical of a buffer tank charging from the top.',
+    makeHeatmap({ sensors, sensor_labels: labels }, data, START_24, NOW, 24)
+  )
+})()
+
+// 2 · Well-mixed tank 24h — flat bands
+;(function() {
+  const sensors = ['s.bot', 's.lo', 's.mid', 's.hi', 's.top']
+  const labels  = ['bottom', 'low', 'middle', 'high', 'top']
+  // All sensors follow same curve → uniform color across y-axis
+  const params = [
+    { base: 60, swing: 20, phase: 0 },
+    { base: 61, swing: 20, phase: 0.05 },
+    { base: 60, swing: 20, phase: 0.1 },
+    { base: 61, swing: 20, phase: 0.05 },
+    { base: 60, swing: 20, phase: 0 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_24, NOW, 1800000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '2 · Well-mixed tank — 24 h (uniform temperature)',
+    'All sensors near the same temperature → near-uniform horizontal color bands. ' +
+    'Contrast with example 1 to see how stratification changes the pattern.',
+    makeHeatmap({ sensors, sensor_labels: labels }, data, START_24, NOW, 24)
+  )
+})()
+
+// 3 · Five sensors 48h
+;(function() {
+  const sensors = ['s.s0', 's.s1', 's.s2', 's.s3', 's.s4']
+  const params = [
+    { base: 28, swing:  9, phase: 0.6 },
+    { base: 43, swing: 13, phase: 0.3 },
+    { base: 58, swing: 16, phase: 0   },
+    { base: 71, swing: 14, phase: -0.3 },
+    { base: 82, swing: 11, phase: -0.6 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_48, NOW, 3600000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '3 · Five sensors — 48 h',
+    '48-hour view, hourly samples. The thermocline oscillates twice.',
+    makeHeatmap({ sensors }, data, START_48, NOW, 48)
+  )
+})()
+
+// 4 · Five sensors 7 days
+;(function() {
+  const sensors = ['s.s0', 's.s1', 's.s2', 's.s3', 's.s4']
+  const params = [
+    { base: 28, swing: 10, phase: 0   },
+    { base: 43, swing: 14, phase: 0.4 },
+    { base: 58, swing: 17, phase: 0.8 },
+    { base: 71, swing: 15, phase: 1.2 },
+    { base: 82, swing: 12, phase: 1.6 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_168, NOW, 3600000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '4 · Five sensors — 7 days',
+    'Week-long view using 6-hour buckets. Daily heat cycles visible as repeating color shifts.',
+    makeHeatmap({ sensors }, data, START_168, NOW, 168)
+  )
+})()
+
+// 5 · With data gaps
+;(function() {
+  const sensors = ['s.s0', 's.s1', 's.s2', 's.s3', 's.s4']
+  const params = [
+    { base: 28, swing: 10, phase: 0   },
+    { base: 45, swing: 14, phase: 0.5 },
+    { base: 60, swing: 16, phase: 1.0 },
+    { base: 72, swing: 13, phase: 1.5 },
+    { base: 82, swing:  9, phase: 2.0 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    const full = makeSeries(START_24, NOW, 1800000, p.base, p.swing, p.phase)
+    // Drop samples from hours 8–14 for sensors s1 and s2
+    const gapStart = START_24 + 8 * 3600000
+    const gapEnd   = START_24 + 14 * 3600000
+    data[id] = (i === 1 || i === 2)
+      ? full.filter(pt => pt.t < gapStart || pt.t > gapEnd)
+      : full
+  })
+  addExample(
+    '5 · With data gaps — 24 h',
+    'Sensors s1 and s2 have missing data 08:00–14:00. Missing cells are skipped (no fill).',
+    makeHeatmap({ sensors }, data, START_24, NOW, 24)
+  )
+})()
+</script>
+</body>
+</html>

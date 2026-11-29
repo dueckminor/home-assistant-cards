@@ -21,70 +21,57 @@ class PufferStateCard extends HTMLElement {
 
   _render() {
     const { sensors } = this._config
-    // Rows are rendered top-to-bottom = sensor N (hottest) down to sensor 1 (coldest)
-    const rows = [...sensors].reverse().map((entityId, i) => {
-      const idx = sensors.length - 1 - i
-      return `
-        <div class="row" id="row-${idx}">
-          <div class="color-bar" id="bar-${idx}"></div>
-          <div class="temp" id="temp-${idx}">–</div>
-        </div>`
-    }).join('')
+    // One label element per sensor, positioned absolutely inside the tank
+    const labels = sensors.map((_, i) => `<div class="temp-label" id="label-${i}">–</div>`).join('')
 
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; }
-        .tank-wrapper {
-          display: flex;
-          align-items: stretch;
+        .card-inner {
           padding: 12px 16px;
-          gap: 10px;
+          display: flex;
+          justify-content: center;
         }
-        .tank-visual {
-          flex: 0 0 20px;
-          border-radius: 4px;
-          border: 1.5px solid rgba(0,0,0,0.18);
-          overflow: hidden;
+        .tank {
           position: relative;
+          width: 80px;
+          height: 260px;
+          border-radius: 40px / 40px;
+          border: 2.5px solid rgba(0,0,0,0.30);
+          overflow: hidden;
+          box-shadow: inset 0 2px 8px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.12);
         }
         .tank-gradient {
           position: absolute;
           inset: 0;
           transition: background 0.6s;
         }
-        .rows {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          gap: 2px;
-        }
-        .row {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          flex: 1;
-          min-height: 36px;
-        }
-        .color-bar {
-          width: 8px;
-          flex-shrink: 0;
-          border-radius: 3px;
-          align-self: stretch;
-          transition: background-color 0.6s;
-        }
-        .temp {
-          font-size: 15px;
-          font-weight: 600;
+        .temp-label {
+          position: absolute;
+          left: 0;
+          right: 0;
+          transform: translateY(-50%);
+          text-align: center;
+          font-size: 13px;
+          font-weight: 700;
           font-variant-numeric: tabular-nums;
-          min-width: 65px;
+          color: #fff;
+          text-shadow:
+            0 0 3px #000,
+            -1px -1px 0 #000,
+             1px -1px 0 #000,
+            -1px  1px 0 #000,
+             1px  1px 0 #000;
+          pointer-events: none;
+          transition: top 0.4s;
         }
       </style>
       <ha-card>
-        <div class="tank-wrapper">
-          <div class="tank-visual">
+        <div class="card-inner">
+          <div class="tank" id="tank">
             <div class="tank-gradient" id="gradient"></div>
+            ${labels}
           </div>
-          <div class="rows">${rows}</div>
         </div>
       </ha-card>`
   }
@@ -100,22 +87,31 @@ class PufferStateCard extends HTMLElement {
       return isNaN(v) ? null : v
     })
 
-    temps.forEach((t, i) => {
-      const bar  = this.shadowRoot.getElementById(`bar-${i}`)
-      const tempEl = this.shadowRoot.getElementById(`temp-${i}`)
-      if (bar) bar.style.backgroundColor = t !== null ? tempToColor(t, min_temp, max_temp) : '#bbb'
-      if (tempEl) tempEl.textContent = t !== null ? `${t.toFixed(1)} °C` : '–'
-    })
-
-    // Smooth CSS gradient on the tank visual (sensor 0 = bottom, N-1 = top)
+    // Update gradient (sensor 0 = bottom, N-1 = top)
     const gradEl = this.shadowRoot.getElementById('gradient')
     if (gradEl && temps.length > 0) {
       const stops = temps.map((t, i) => {
-        const pct = (i / (temps.length - 1)) * 100
-        return `${t !== null ? tempToColor(t, min_temp, max_temp) : '#bbb'} ${pct.toFixed(0)}%`
+        const pct = (i / Math.max(temps.length - 1, 1)) * 100
+        return `${t !== null ? tempToColor(t, min_temp, max_temp) : '#bbb'} ${pct.toFixed(1)}%`
       }).join(', ')
       gradEl.style.background = `linear-gradient(to top, ${stops})`
     }
+
+    // Position each label within the straight-walled section of the tank,
+    // keeping them clear of the rounded caps (border-radius = 40px, height = 260px).
+    const TANK_HEIGHT = 260
+    const TANK_RADIUS = 40
+    const usable = TANK_HEIGHT - 2 * TANK_RADIUS
+
+    temps.forEach((t, i) => {
+      const label = this.shadowRoot.getElementById(`label-${i}`)
+      if (!label) return
+      const frac = i / Math.max(temps.length - 1, 1) // 0 = bottom, 1 = top
+      // topPx: TANK_RADIUS at the top sensor, TANK_RADIUS+usable at the bottom sensor
+      const topPx = TANK_RADIUS + (1 - frac) * usable
+      label.style.top = `${topPx.toFixed(1)}px`
+      label.textContent = t !== null ? `${t.toFixed(1)} °C` : '–'
+    })
   }
 }
 

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>puffer-history-surface test</title>
+  <style>
+    body {
+      --secondary-text-color: #aaa;
+      --divider-color: #444;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      font-family: sans-serif;
+      padding: 24px;
+      margin: 0;
+    }
+    h1 { font-size: 1.3em; margin: 0 0 4px; }
+    h2 { font-size: 1em; color: #aaa; margin: 32px 0 6px; border-bottom: 1px solid #333; padding-bottom: 4px; }
+    .desc { font-size: 11px; color: #666; margin: 0 0 6px; }
+    .example { max-width: 760px; }
+  </style>
+</head>
+<body>
+
+<h1>puffer-history-surface — test page</h1>
+<p style="font-size:12px;color:#777;margin:0 0 8px">Requires a local server — run <code>npm run serve</code> then open this page.</p>
+
+<div id="app"></div>
+
+<script type="module">
+import '../src/puffer-history-surface.js'
+
+// ─── Synthetic data helpers ───────────────────────────────────────────────────
+function makeSeries(startTime, endTime, intervalMs, base, swing, phase = 0) {
+  const pts = []
+  for (let t = startTime; t <= endTime; t += intervalMs) {
+    const h = (t - startTime) / 3600000
+    const v = base + swing * Math.sin((h * 2 * Math.PI / 24) + phase)
+    pts.push({ t, v: Math.max(20, Math.min(95, v)) })
+  }
+  return pts
+}
+
+function addExample(title, desc, surfaceEl) {
+  const wrap = document.createElement('div')
+  wrap.className = 'example'
+  wrap.innerHTML = `<h2>${title}</h2><p class="desc">${desc}</p>`
+  wrap.appendChild(surfaceEl)
+  document.getElementById('app').appendChild(wrap)
+}
+
+function makeSurface(config, data, startTime, endTime, hours) {
+  const el = document.createElement('puffer-history-surface')
+  el.style.cssText = 'display:block;width:100%'
+  document.getElementById('app').appendChild(el)   // must be in DOM for offsetWidth
+  el.setConfig(config)
+  el.setData(data, startTime, endTime, hours)
+  el.remove()   // move it via addExample below
+  return el
+}
+
+// ─── Examples ─────────────────────────────────────────────────────────────────
+const NOW       = Date.now()
+const START_24  = NOW - 24  * 3600000
+const START_48  = NOW - 48  * 3600000
+const START_168 = NOW - 168 * 3600000
+
+// 1 · Single sensor, 24 h
+;(function() {
+  const sensors = ['sensor.single']
+  const data = { 'sensor.single': makeSeries(START_24, NOW, 1800000, 58, 18, -Math.PI * 0.5) }
+  addExample(
+    '1 · Single sensor — 24 h',
+    'No depth dimension; only the front face and sensor trace are visible.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_24, NOW, 24)
+  )
+})()
+
+// 2 · Three sensors, 24 h
+;(function() {
+  const sensors = ['sensor.bot', 'sensor.mid', 'sensor.top']
+  const data = {
+    'sensor.bot': makeSeries(START_24, NOW, 1800000, 32, 10, -Math.PI * 0.5),
+    'sensor.mid': makeSeries(START_24, NOW, 1800000, 55, 14, -Math.PI * 0.5 + 0.4),
+    'sensor.top': makeSeries(START_24, NOW, 1800000, 73, 12, -Math.PI * 0.5 + 0.7),
+  }
+  addExample(
+    '2 · Three sensors — 24 h',
+    'Moderate depth; temperature stratification visible. Surface cells use strips=8.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_24, NOW, 24)
+  )
+})()
+
+// 3 · Five sensors, 24 h — main showcase of bilinear interpolation
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 28, swing:  8, phase: -Math.PI * 0.5 },
+    { base: 42, swing: 12, phase: -Math.PI * 0.5 + 0.25 },
+    { base: 57, swing: 15, phase: -Math.PI * 0.5 + 0.5  },
+    { base: 69, swing: 13, phase: -Math.PI * 0.5 + 0.75 },
+    { base: 79, swing: 10, phase: -Math.PI * 0.5 + 1.0  },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_24, NOW, 1800000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '3 · Five sensors — 24 h (30-min samples)',
+    'Full depth — this is where bilinear interpolation matters most. Each surface cell blends all four corner temperatures instead of a single depth-direction gradient.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_24, NOW, 24)
+  )
+})()
+
+// 4 · Five sensors, 48 h
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 30, swing:  9, phase: 0 },
+    { base: 44, swing: 13, phase: 0.3 },
+    { base: 58, swing: 16, phase: 0.6 },
+    { base: 70, swing: 14, phase: 0.9 },
+    { base: 80, swing: 11, phase: 1.2 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_48, NOW, 3600000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '4 · Five sensors — 48 h (hourly)',
+    'Bucket size 2 h; time labels switch to hour:00 format.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_48, NOW, 48)
+  )
+})()
+
+// 5 · Five sensors, 7 days
+;(function() {
+  const sensors = ['sensor.s0', 'sensor.s1', 'sensor.s2', 'sensor.s3', 'sensor.s4']
+  const params = [
+    { base: 30, swing: 10, phase: 0   },
+    { base: 44, swing: 14, phase: 0.4 },
+    { base: 58, swing: 17, phase: 0.8 },
+    { base: 70, swing: 15, phase: 1.2 },
+    { base: 80, swing: 12, phase: 1.6 },
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_168, NOW, 3600000, p.base, p.swing, p.phase)
+  })
+  addExample(
+    '5 · Five sensors — 7 days (hourly)',
+    'Bucket size 6 h; time labels show day.month. format.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_168, NOW, 168)
+  )
+})()
+
+// 7 · Stratified tank — prominent z-axis depth effect
+;(function() {
+  // Five sensor positions from bottom (cold) to top (hot).
+  // Large base-temperature spread + strong phase offset per layer simulate
+  // heat propagating upward through the tank with a delay.
+  const sensors = ['sensor.bottom', 'sensor.lower', 'sensor.middle', 'sensor.upper', 'sensor.top']
+  const params = [
+    { base: 25, swing:  8, phase: -Math.PI * 0.5 + Math.PI * 1.0 },  // bottom: cold, lags the most
+    { base: 40, swing: 12, phase: -Math.PI * 0.5 + Math.PI * 0.75 },
+    { base: 57, swing: 16, phase: -Math.PI * 0.5 + Math.PI * 0.5  },
+    { base: 72, swing: 14, phase: -Math.PI * 0.5 + Math.PI * 0.25 },
+    { base: 84, swing:  8, phase: -Math.PI * 0.5                   },  // top: hottest, leads
+  ]
+  const data = {}
+  sensors.forEach((id, i) => {
+    const p = params[i]
+    data[id] = makeSeries(START_24, NOW, 900000, p.base, p.swing, p.phase)  // 15-min samples
+  })
+  addExample(
+    '7 · Stratified buffer tank — 5 sensors, 24 h (z-axis focus)',
+    'Bottom sensor cold (~25–33°C), top sensor hot (~76–92°C). Large phase shift per layer simulates heat propagating upward. Each z-plane is clearly a different colour band; the bilinear surface blends seamlessly between them.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_24, NOW, 24)
+  )
+})()
+
+// 6 · Data gaps
+;(function() {
+  const sensors = ['sensor.a', 'sensor.b', 'sensor.c']
+  const full = makeSeries(START_24, NOW, 3600000, 65, 20, 0)
+  const withGaps = full.filter((_, i) => !(i >= 4 && i <= 7) && !(i >= 15 && i <= 17))
+  const data = {
+    'sensor.a': withGaps,
+    'sensor.b': makeSeries(START_24, NOW, 3600000, 48, 15, 0.5),
+    'sensor.c': makeSeries(START_24, NOW, 3600000, 32, 10, 1.0),
+  }
+  addExample(
+    '6 · Data gaps (sensor.a missing ~4 h and ~3 h)',
+    'Cells whose time-weighted mean cannot be computed stay null and are skipped.',
+    makeSurface({ sensors, min_temp: 20, max_temp: 95 }, data, START_24, NOW, 24)
+  )
+})()
+</script>
+</body>
+</html>
